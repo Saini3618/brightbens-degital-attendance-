@@ -1,0 +1,315 @@
+import { useState, useEffect, useCallback } from "react";
+import { getTodayOverview, getMonthlySummary, getAllEmployees, getEmployeeCalendar } from "../../api/sheets";
+import Calendar from "../Calendar/Calendar";
+import "./AdminDashboard.css";
+
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+export default function AdminDashboard() {
+  const now = new Date();
+  const [month, setMonth] = useState(now.getMonth() + 1);
+  const [year] = useState(now.getFullYear());
+
+  const [overview, setOverview]       = useState(null);
+  const [summary, setSummary]         = useState([]);
+  const [loadingOv, setLoadingOv]     = useState(true);
+  const [loadingSum, setLoadingSum]   = useState(true);
+  const [searchQ, setSearchQ]         = useState("");
+  const [selectedEmp, setSelectedEmp] = useState(null);
+  const [empCalendar, setEmpCalendar] = useState(null);
+  const [calLoading, setCalLoading]   = useState(false);
+  const [activeTab, setActiveTab]     = useState("overview");
+  const [exporting, setExporting]     = useState(false);
+
+  const loadOverview = useCallback(async () => {
+    setLoadingOv(true);
+    try { setOverview(await getTodayOverview()); } catch {}
+    setLoadingOv(false);
+  }, []);
+
+  const loadSummary = useCallback(async () => {
+    setLoadingSum(true);
+    try { setSummary((await getMonthlySummary(month, year)).employees || []); } catch {}
+    setLoadingSum(false);
+  }, [month, year]);
+
+  useEffect(() => { loadOverview(); }, [loadOverview]);
+  useEffect(() => { loadSummary(); },  [loadSummary]);
+
+  const openEmpProfile = async (emp) => {
+    setSelectedEmp(emp); setCalLoading(true); setEmpCalendar(null);
+    try {
+      const cal = await getEmployeeCalendar(emp.employeeId, month, year);
+      setEmpCalendar(cal);
+    } catch {}
+    setCalLoading(false);
+  };
+
+  const filtered = summary.filter(e =>
+    !searchQ || e.name?.toLowerCase().includes(searchQ.toLowerCase()) ||
+    e.employeeId?.toLowerCase().includes(searchQ.toLowerCase())
+  );
+
+  const exportCSV = () => {
+    setExporting(true);
+    const rows = [["Employee ID","Name","Present Days","Leave Days","Sundays Worked","Attendance %"]];
+    summary.forEach(e => {
+      const pct = e.workingDays ? Math.round((e.present / e.workingDays) * 100) : 0;
+      rows.push([e.employeeId, e.name, e.present, e.leaves, e.sundayBonus, `${pct}%`]);
+    });
+    const csv = rows.map(r => r.map(v => `"${v}"`).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `brightbens_attendance_${MONTHS[month-1]}_${year}.csv`;
+    a.click();
+    setExporting(false);
+  };
+
+  const todayStr = now.toLocaleDateString("en-IN", { weekday:"long", day:"numeric", month:"long", year:"numeric" });
+
+  return (
+    <div className="page admin-page">
+      <div className="container">
+
+        {/* Header */}
+        <div className="admin-header fade-up">
+          <div>
+            <h1>Command Center <span className="grad-text">Admin Panel</span></h1>
+            <p className="admin-date">{todayStr}</p>
+          </div>
+          <button id="btn-export-csv" className="btn btn-primary" onClick={exportCSV} disabled={exporting || loadingSum}>
+            {exporting ? <span className="spinner spinner-dark" /> : "⬇️"}
+            Export CSV
+          </button>
+        </div>
+
+        {/* Top Stats */}
+        <div className="admin-stats-row fade-up" style={{ animationDelay: ".07s" }}>
+          <AdminStat loading={loadingOv} icon="👥" label="Total Employees" value={overview?.total ?? "—"} color="cyan" />
+          <AdminStat loading={loadingOv} icon="✅" label="Present Today"   value={overview?.presentToday ?? "—"} color="green" />
+          <AdminStat loading={loadingOv} icon="🏖️" label="Off Today"       value={overview?.absentToday ?? "—"} color="red" />
+          <AdminStat loading={loadingOv} icon="🌟" label="Sunday Workers"  value={overview?.sundayWorkers ?? "—"} color="gold" />
+        </div>
+
+        {/* Tabs */}
+        <div className="admin-tabs fade-up" style={{ animationDelay: ".12s" }}>
+          {[["overview","📋 Today's Overview"],["monthly","📊 Monthly Summary"]].map(([id, label]) => (
+            <button key={id} id={`tab-admin-${id}`}
+              className={`admin-tab ${activeTab === id ? "active" : ""}`}
+              onClick={() => setActiveTab(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* Today's Overview */}
+        {activeTab === "overview" && (
+          <div className="fade-in">
+            <div className="today-grid">
+              <div>
+                <h3 className="section-title">
+                  <span className="dot-green-sm" /> Present Today
+                  <span className="count-badge badge-green">{overview?.presentList?.length ?? 0}</span>
+                </h3>
+                <div className="emp-list">
+                  {loadingOv
+                    ? [1,2,3].map(i => <div key={i} className="skeleton" style={{ height:56, borderRadius:12, marginBottom:8 }} />)
+                    : (overview?.presentList || []).length === 0
+                      ? <EmptyState msg="No one has marked attendance yet today." />
+                      : (overview.presentList || []).map(e => (
+                        <EmpRow key={e.employeeId} emp={e} status="present" onClick={() => openEmpProfile(e)} />
+                      ))
+                  }
+                </div>
+              </div>
+              <div>
+                <h3 className="section-title">
+                  <span className="dot-red-sm" /> Off Today
+                  <span className="count-badge badge-red">{overview?.absentList?.length ?? 0}</span>
+                </h3>
+                <div className="emp-list">
+                  {loadingOv
+                    ? [1,2,3].map(i => <div key={i} className="skeleton" style={{ height:56, borderRadius:12, marginBottom:8 }} />)
+                    : (overview?.absentList || []).length === 0
+                      ? <EmptyState msg="Everyone is present! 🎉" />
+                      : (overview.absentList || []).map(e => (
+                        <EmpRow key={e.employeeId} emp={e} status="absent" onClick={() => openEmpProfile(e)} />
+                      ))
+                  }
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Monthly Summary */}
+        {activeTab === "monthly" && (
+          <div className="fade-in">
+            <div className="summary-toolbar">
+              <input
+                id="search-employees"
+                className="input search-input"
+                placeholder="🔍  Search employee name or ID…"
+                value={searchQ}
+                onChange={e => setSearchQ(e.target.value)}
+              />
+              <div className="month-selector">
+                {MONTHS.map((m, i) => (
+                  <button key={m} id={`admin-month-${i+1}`}
+                    className={`month-btn ${month === i+1 ? "active" : ""} ${i+1 > now.getMonth()+1 ? "disabled" : ""}`}
+                    onClick={() => i+1 <= now.getMonth()+1 && setMonth(i+1)}
+                    disabled={i+1 > now.getMonth()+1}>
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Employee</th>
+                    <th>ID</th>
+                    <th>Present</th>
+                    <th>Leaves</th>
+                    <th>🌟 Sunday</th>
+                    <th>Attendance %</th>
+                    <th>Status</th>
+                    <th>Profile</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {loadingSum
+                    ? Array(5).fill(0).map((_, i) => (
+                      <tr key={i}>
+                        {Array(9).fill(0).map((__, j) => (
+                          <td key={j}><div className="skeleton" style={{ height:18, borderRadius:4 }} /></td>
+                        ))}
+                      </tr>
+                    ))
+                    : filtered.length === 0
+                      ? <tr><td colSpan={9} style={{ textAlign:"center", color:"var(--text3)", padding:"40px" }}>No employees found.</td></tr>
+                      : filtered.map((e, i) => {
+                          const pct = e.workingDays ? Math.round((e.present / e.workingDays) * 100) : 0;
+                          return (
+                            <tr key={e.employeeId}>
+                              <td style={{ color:"var(--text3)" }}>{i + 1}</td>
+                              <td>
+                                <div className="emp-cell">
+                                  <div className="emp-avatar-sm">{e.name?.[0]?.toUpperCase()}</div>
+                                  <span className="emp-name-td">{e.name}</span>
+                                </div>
+                              </td>
+                              <td><span className="badge badge-cyan" style={{ fontSize:".7rem" }}>{e.employeeId}</span></td>
+                              <td><span style={{ color:"var(--green)", fontWeight:700 }}>{e.present}</span></td>
+                              <td><span style={{ color:"var(--red)", fontWeight:700 }}>{e.leaves}</span></td>
+                              <td>
+                                {e.sundayBonus > 0
+                                  ? <span className="badge badge-gold">+{e.sundayBonus}</span>
+                                  : <span style={{ color:"var(--text3)" }}>—</span>}
+                              </td>
+                              <td>
+                                <div className="pct-bar-wrap">
+                                  <div className="pct-bar" style={{ "--pct": `${pct}%`, "--c": pct >= 75 ? "var(--green)" : pct >= 50 ? "var(--gold)" : "var(--red)" }} />
+                                  <span className="pct-label" style={{ color: pct >= 75 ? "var(--green)" : pct >= 50 ? "var(--gold)" : "var(--red)" }}>{pct}%</span>
+                                </div>
+                              </td>
+                              <td>
+                                <span className={`badge ${pct >= 75 ? "badge-green" : pct >= 50 ? "badge-gold" : "badge-red"}`}>
+                                  {pct >= 75 ? "Good" : pct >= 50 ? "Average" : "Low"}
+                                </span>
+                              </td>
+                              <td>
+                                <button id={`btn-profile-${e.employeeId}`} className="btn btn-ghost btn-xs"
+                                  onClick={() => openEmpProfile(e)}>View</button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Employee Profile Modal */}
+      {selectedEmp && (
+        <div className="modal-backdrop" onClick={() => setSelectedEmp(null)}>
+          <div className="modal-box" onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <div className="emp-avatar-lg">{selectedEmp.name?.[0]?.toUpperCase()}</div>
+              <div>
+                <h2 className="modal-emp-name">{selectedEmp.name}</h2>
+                <div style={{ display:"flex", gap:8, flexWrap:"wrap", marginTop:6 }}>
+                  <span className="badge badge-cyan">ID: {selectedEmp.employeeId}</span>
+                  {empCalendar?.sundayBonus > 0 && <span className="badge badge-gold">🌟 {empCalendar.sundayBonus} Sunday Bonus</span>}
+                </div>
+              </div>
+              <button className="modal-close btn btn-ghost" onClick={() => setSelectedEmp(null)} aria-label="Close">✕</button>
+            </div>
+
+            <div className="modal-stats">
+              {[
+                { label:"Present", value: empCalendar?.present ?? "…", color:"green" },
+                { label:"Leaves",  value: empCalendar?.leaves  ?? "…", color:"red" },
+                { label:"Sunday Bonus", value: empCalendar?.sundayBonus ?? "…", color:"gold" },
+                { label:"Attendance %", value: empCalendar?.workingDays
+                    ? `${Math.round((empCalendar.present/empCalendar.workingDays)*100)}%` : "…", color:"cyan" },
+              ].map(s => (
+                <div key={s.label} className={`modal-stat stat-${s.color}`}>
+                  <span className="stat-label">{s.label}</span>
+                  <span className="stat-value" style={{ fontSize:"1.6rem" }}>{s.value}</span>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ padding:"0 24px 24px" }}>
+              <p style={{ fontSize:".8rem", color:"var(--text3)", marginBottom:12, fontWeight:600, textTransform:"uppercase", letterSpacing:".06em" }}>
+                {MONTHS[month-1]} {year} Calendar
+              </p>
+              {calLoading
+                ? <div className="skeleton" style={{ height:200, borderRadius:12 }} />
+                : <Calendar month={month} year={year} attendanceDays={empCalendar?.calendarDays || []} />
+              }
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AdminStat({ loading, icon, label, value, color }) {
+  return (
+    <div className={`stat-card card card-glow stat-${color}`}>
+      <div className="stat-icon">{icon}</div>
+      <div className="stat-label">{label}</div>
+      {loading ? <div className="skeleton" style={{ height:36, width:60, borderRadius:8, marginTop:4 }} />
+        : <div className="stat-value">{value}</div>}
+    </div>
+  );
+}
+
+function EmpRow({ emp, status, onClick }) {
+  return (
+    <div className={`emp-row card ${status === "present" ? "emp-row-present" : "emp-row-absent"}`} onClick={onClick}>
+      <div className="emp-avatar-sm">{emp.name?.[0]?.toUpperCase()}</div>
+      <div className="emp-row-info">
+        <span className="emp-row-name">{emp.name}</span>
+        <span className="emp-row-id">{emp.employeeId}</span>
+      </div>
+      {status === "present" && <span className="badge badge-green">{emp.loginTime || "Present"}</span>}
+      {status === "absent"  && <span className="badge badge-red">Off</span>}
+      <span className="emp-row-arrow">›</span>
+    </div>
+  );
+}
+
+function EmptyState({ msg }) {
+  return <div className="empty-state">{msg}</div>;
+}
