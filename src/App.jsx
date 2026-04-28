@@ -1,9 +1,11 @@
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import Login from "./components/Login/Login";
+import ForgotPassword from "./components/ForgotPassword/ForgotPassword";
 import Navbar from "./components/Navbar/Navbar";
 import EmployeeDashboard from "./components/Employee/EmployeeDashboard";
 import AdminDashboard from "./components/Admin/AdminDashboard";
+
 
 function ProtectedRoute({ children, requiredRole }) {
   const { user, loading } = useAuth();
@@ -27,6 +29,7 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={user ? <Navigate to={user.role === "admin" ? "/admin" : "/employee"} replace /> : <Login />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/employee" element={
         <ProtectedRoute requiredRole="employee">
           <AppLayout><EmployeeDashboard /></AppLayout>

@@ -14,7 +14,6 @@ function getUsersSheet()      { return SS.getSheetByName("Users")      || SS.ins
 // ── Helpers ───────────────────────────────────────────────
 function todayIST() {
   const now = new Date();
-  // Force IST (UTC+5:30)
   const ist = new Date(now.getTime() + (5.5 * 60 * 60 * 1000));
   return Utilities.formatDate(ist, "Asia/Kolkata", "yyyy-MM-dd");
 }
@@ -46,7 +45,7 @@ function setupSheets() {
     usr.getRange(1, 1, 1, 5).setFontWeight("bold").setBackground("#1a1a2e").setFontColor("#F5C842");
     // Seed admin account
     usr.appendRow(["ADMIN001", "Admin", "admin", "brightbens@2024", "admin"]);
-    // Seed sample employees (remove/edit as needed)
+    // Seed sample employees
     usr.appendRow(["EMP001", "Rahul Sharma",  "rahul",  "pass123", "employee"]);
     usr.appendRow(["EMP002", "Priya Singh",   "priya",  "pass123", "employee"]);
     usr.appendRow(["EMP003", "Amit Kumar",    "amit",   "pass123", "employee"]);
@@ -60,14 +59,19 @@ function doGet(e) {
   const p = e.parameter || {};
   try {
     switch (p.action) {
-      case "myStats":        return jsonResponse(getMyStats(p.employeeId, parseInt(p.month), parseInt(p.year)));
-      case "todayStatus":    return jsonResponse(getTodayStatus(p.employeeId));
-      case "todayOverview":  return jsonResponse(getTodayOverview());
-      case "monthlySummary": return jsonResponse(getMonthlySummary(parseInt(p.month), parseInt(p.year)));
-      case "employeeCalendar": return jsonResponse(getEmployeeCalendar(p.employeeId, parseInt(p.month), parseInt(p.year)));
-      case "getAllEmployees": return jsonResponse(getAllEmployees());
-      case "setup":          setupSheets(); return jsonResponse({ success: true, message: "Sheets initialized!" });
-      default:               return jsonResponse({ success: false, message: "Unknown action: " + p.action });
+      case "myStats":                 return jsonResponse(getMyStats(p.employeeId, parseInt(p.month), parseInt(p.year)));
+      case "todayStatus":             return jsonResponse(getTodayStatus(p.employeeId));
+      case "todayOverview":           return jsonResponse(getTodayOverview());
+      case "monthlySummary":          return jsonResponse(getMonthlySummary(parseInt(p.month), parseInt(p.year)));
+      case "employeeCalendar":        return jsonResponse(getEmployeeCalendar(p.employeeId, parseInt(p.month), parseInt(p.year)));
+      case "getAllEmployees":          return jsonResponse(getAllEmployees());
+      case "verifySecurityQuestion":  return jsonResponse(verifySecurityQuestion(p.username, p.securityAnswer));
+      case "resetPassword":           return jsonResponse(resetPasswordGAS(p.username, p.securityAnswer, p.newPassword));
+      case "addEmployee":             return jsonResponse(addEmployee(p.employeeId, p.name, p.username, p.password));
+      case "deleteEmployee":          return jsonResponse(deleteEmployee(p.employeeId));
+      case "updateEmployee":          return jsonResponse(updateEmployee(p.employeeId, p.name, p.username, p.password));
+      case "setup":                   setupSheets(); return jsonResponse({ success: true, message: "Sheets initialized!" });
+      default:                        return jsonResponse({ success: false, message: "Unknown action: " + p.action });
     }
   } catch (err) {
     return jsonResponse({ success: false, message: err.toString() });
@@ -79,9 +83,12 @@ function doPost(e) {
   try {
     const body = JSON.parse(e.postData.contents);
     switch (body.action) {
-      case "login":           return jsonResponse(loginUser(body.username, body.password));
-      case "markAttendance":  return jsonResponse(markAttendance(body.employeeId));
-      default:                return jsonResponse({ success: false, message: "Unknown action" });
+      case "login":                   return jsonResponse(loginUser(body.username, body.password));
+      case "markAttendance":          return jsonResponse(markAttendance(body.employeeId));
+      case "verifySecurityQuestion":  return jsonResponse(verifySecurityQuestion(body.username, body.securityAnswer));
+      case "resetPassword":           return jsonResponse(resetPasswordGAS(body.username, body.securityAnswer, body.newPassword));
+      case "updatePassword":          return jsonResponse(updatePasswordGAS(body.username, body.currentPassword, body.newPassword));
+      default:                        return jsonResponse({ success: false, message: "Unknown action" });
     }
   } catch (err) {
     return jsonResponse({ success: false, message: err.toString() });
@@ -113,14 +120,12 @@ function markAttendance(employeeId) {
   const sheet   = getAttendanceSheet();
   const data    = sheet.getDataRange().getValues();
 
-  // Find employee name
   const usrData = getUsersSheet().getDataRange().getValues();
   let empName   = employeeId;
   for (let i = 1; i < usrData.length; i++) {
     if (String(usrData[i][0]).trim() === String(employeeId).trim()) { empName = usrData[i][1]; break; }
   }
 
-  // Check already marked today
   for (let i = 1; i < data.length; i++) {
     if (String(data[i][0]) === today && String(data[i][1]).trim() === String(employeeId).trim()) {
       return { success: false, message: "Attendance already marked for today." };
@@ -177,7 +182,6 @@ function getTodayOverview() {
   const attData = getAttendanceSheet().getDataRange().getValues();
   const usrData = getUsersSheet().getDataRange().getValues();
 
-  // All employees (role = employee)
   const allEmps = [];
   for (let i = 1; i < usrData.length; i++) {
     if (String(usrData[i][4]).toLowerCase() === "employee") {
@@ -185,7 +189,6 @@ function getTodayOverview() {
     }
   }
 
-  // Who marked today
   const presentIds = new Set();
   const presentList = [];
   let sundayWorkers = 0;
@@ -220,7 +223,6 @@ function getMonthlySummary(month, year) {
   const usrData = getUsersSheet().getDataRange().getValues();
   const workingDays = getWorkingDaysInMonth(month, year);
 
-  // Build map empId -> stats
   const empMap = {};
   for (let i = 1; i < usrData.length; i++) {
     if (String(usrData[i][4]).toLowerCase() !== "employee") continue;
@@ -256,7 +258,11 @@ function getAllEmployees() {
   const employees = [];
   for (let i = 1; i < usrData.length; i++) {
     if (String(usrData[i][4]).toLowerCase() === "employee") {
-      employees.push({ employeeId: String(usrData[i][0]), name: String(usrData[i][1]), username: String(usrData[i][2]) });
+      employees.push({
+        employeeId: String(usrData[i][0]),
+        name:       String(usrData[i][1]),
+        username:   String(usrData[i][2])
+      });
     }
   }
   return { employees };
@@ -268,9 +274,8 @@ function getWorkingDaysInMonth(month, year) {
   let count = 0;
   for (let d = 1; d <= daysInMonth; d++) {
     const day = new Date(year, month - 1, d).getDay();
-    if (day !== 0) count++; // exclude Sundays
+    if (day !== 0) count++;
   }
-  // Only count days up to today if current month
   const today = new Date();
   if (today.getFullYear() === year && today.getMonth() + 1 === month) {
     let todayCount = 0;
@@ -280,4 +285,149 @@ function getWorkingDaysInMonth(month, year) {
     return todayCount;
   }
   return count;
+}
+
+// ── 9. Verify Security Question ───────────────────────────
+function verifySecurityQuestion(username, securityAnswer) {
+  const sheet = getUsersSheet();
+  const data  = sheet.getDataRange().getValues();
+
+  for (let i = 1; i < data.length; i++) {
+    const [empId, name, uname, pass, role] = data[i];
+    if (String(uname).trim().toLowerCase() === String(username).trim().toLowerCase()) {
+      if (securityAnswer === "__GET_QUESTION__") {
+        return { success: true, question: "What is your Employee ID?", username: String(uname).trim() };
+      }
+      if (String(empId).trim().toLowerCase() === String(securityAnswer).trim().toLowerCase()) {
+        return { success: true, message: "Identity verified." };
+      } else {
+        return { success: false, message: "Incorrect Employee ID. Please try again." };
+      }
+    }
+  }
+  return { success: false, message: "Username not found. Please check and try again." };
+}
+
+// ── 10. Reset Password ────────────────────────────────────
+function resetPasswordGAS(username, securityAnswer, newPassword) {
+  const sheet = getUsersSheet();
+  const data  = sheet.getDataRange().getValues();
+
+  for (let i = 1; i < data.length; i++) {
+    const [empId, name, uname, pass, role] = data[i];
+    if (String(uname).trim().toLowerCase() === String(username).trim().toLowerCase()) {
+      if (String(empId).trim().toLowerCase() !== String(securityAnswer).trim().toLowerCase()) {
+        return { success: false, message: "Security verification failed." };
+      }
+      if (!newPassword || String(newPassword).trim().length < 6) {
+        return { success: false, message: "Password must be at least 6 characters." };
+      }
+      sheet.getRange(i + 1, 4).setValue(String(newPassword).trim());
+      return { success: true, message: "Password reset successfully!" };
+    }
+  }
+  return { success: false, message: "Username not found." };
+}
+
+// ── 11. Update Password (logged in) ──────────────────────
+function updatePasswordGAS(username, currentPassword, newPassword) {
+  const sheet = getUsersSheet();
+  const data  = sheet.getDataRange().getValues();
+
+  for (let i = 1; i < data.length; i++) {
+    const [empId, name, uname, pass, role] = data[i];
+    if (String(uname).trim().toLowerCase() === String(username).trim().toLowerCase()) {
+      if (String(pass).trim() !== String(currentPassword).trim()) {
+        return { success: false, message: "Current password is incorrect." };
+      }
+      if (!newPassword || String(newPassword).trim().length < 6) {
+        return { success: false, message: "New password must be at least 6 characters." };
+      }
+      sheet.getRange(i + 1, 4).setValue(String(newPassword).trim());
+      return { success: true, message: "Password updated successfully!" };
+    }
+  }
+  return { success: false, message: "User not found." };
+}
+
+// ── 12. Add Employee ──────────────────────────────────────
+function addEmployee(employeeId, name, username, password) {
+  if (!employeeId || !name || !username || !password) {
+    return { success: false, message: "All fields are required." };
+  }
+  const sheet = getUsersSheet();
+  const data  = sheet.getDataRange().getValues();
+
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]).trim().toLowerCase() === String(employeeId).trim().toLowerCase()) {
+      return { success: false, message: "Employee ID already exists: " + employeeId };
+    }
+    if (String(data[i][2]).trim().toLowerCase() === String(username).trim().toLowerCase()) {
+      return { success: false, message: "Username already taken: " + username };
+    }
+  }
+
+  sheet.appendRow([
+    String(employeeId).trim(),
+    String(name).trim(),
+    String(username).trim(),
+    String(password).trim(),
+    "employee"
+  ]);
+  return { success: true, message: "Employee added successfully!" };
+}
+
+// ── 13. Delete Employee ───────────────────────────────────
+function deleteEmployee(employeeId) {
+  if (!employeeId) return { success: false, message: "Employee ID is required." };
+  const sheet = getUsersSheet();
+  const data  = sheet.getDataRange().getValues();
+
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]).trim().toLowerCase() === String(employeeId).trim().toLowerCase()) {
+      if (String(data[i][4]).toLowerCase() === "admin") {
+        return { success: false, message: "Cannot delete admin accounts." };
+      }
+      sheet.deleteRow(i + 1);
+      return { success: true, message: "Employee deleted successfully." };
+    }
+  }
+  return { success: false, message: "Employee not found." };
+}
+
+// ── 14. Update Employee (name, username, password) ────────
+function updateEmployee(employeeId, name, username, password) {
+  if (!employeeId) return { success: false, message: "Employee ID is required." };
+  const sheet = getUsersSheet();
+  const data  = sheet.getDataRange().getValues();
+
+  let targetRow = -1;
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]).trim().toLowerCase() === String(employeeId).trim().toLowerCase()) {
+      targetRow = i; break;
+    }
+  }
+
+  if (targetRow === -1) return { success: false, message: "Employee not found." };
+
+  // Check username not taken by another user
+  if (username && String(username).trim() !== "") {
+    for (let i = 1; i < data.length; i++) {
+      if (i !== targetRow &&
+          String(data[i][2]).trim().toLowerCase() === String(username).trim().toLowerCase()) {
+        return { success: false, message: "Username already taken: " + username };
+      }
+    }
+    sheet.getRange(targetRow + 1, 3).setValue(String(username).trim());
+  }
+
+  if (name && String(name).trim() !== "") {
+    sheet.getRange(targetRow + 1, 2).setValue(String(name).trim());
+  }
+
+  if (password && String(password).trim().length >= 6) {
+    sheet.getRange(targetRow + 1, 4).setValue(String(password).trim());
+  }
+
+  return { success: true, message: "Employee updated successfully!" };
 }

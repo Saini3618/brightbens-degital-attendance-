@@ -4,6 +4,7 @@ import { useAuth } from "../../context/AuthContext";
 import { loginUser } from "../../api/sheets";
 import "./Login.css";
 
+
 export default function Login() {
   const [role, setRole] = useState("employee");
   const [username, setUsername] = useState("");
@@ -138,6 +139,17 @@ export default function Login() {
             {loading ? <span className="spinner" /> : null}
             {loading ? "Signing in…" : `Sign in as ${role === "admin" ? "Admin" : "Employee"}`}
           </button>
+
+          <div className="forgot-link-wrap">
+            <button
+              type="button"
+              className="forgot-link"
+              onClick={() => navigate("/forgot-password")}
+              id="btn-forgot-password"
+            >
+              🔑 Forgot your password?
+            </button>
+          </div>
         </form>
 
         <p className="login-footer">

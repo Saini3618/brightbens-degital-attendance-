@@ -28,6 +28,20 @@ export async function loginUser(username, password) {
   return postGAS({ action: "login", username, password });
 }
 
+export async function verifySecurityQuestion(username, securityAnswer) {
+  // GET request — CORS-safe for GAS
+  return callGAS({ action: "verifySecurityQuestion", username, securityAnswer });
+}
+
+export async function resetPassword(username, securityAnswer, newPassword) {
+  // GET request — CORS-safe for GAS (data is not sensitive in transit via HTTPS)
+  return callGAS({ action: "resetPassword", username, securityAnswer, newPassword });
+}
+
+export async function updatePassword(username, currentPassword, newPassword) {
+  return postGAS({ action: "updatePassword", username, currentPassword, newPassword });
+}
+
 // ── Employee ──────────────────────────────────────────────
 export async function markAttendance(employeeId) {
   return postGAS({ action: "markAttendance", employeeId });
@@ -56,4 +70,16 @@ export async function getEmployeeCalendar(employeeId, month, year) {
 
 export async function getAllEmployees() {
   return callGAS({ action: "getAllEmployees" });
+}
+
+export async function addEmployee(employeeId, name, username, password) {
+  return callGAS({ action: "addEmployee", employeeId, name, username, password });
+}
+
+export async function deleteEmployee(employeeId) {
+  return callGAS({ action: "deleteEmployee", employeeId });
+}
+
+export async function updateEmployee(employeeId, name, username, password) {
+  return callGAS({ action: "updateEmployee", employeeId, name, username, password });
 }

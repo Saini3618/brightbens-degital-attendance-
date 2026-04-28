@@ -131,3 +131,25 @@
   text-align: center;
   font-size: .75rem; color: var(--text3);
 }
+
+/* Forgot Password link */
+.forgot-link-wrap {
+  text-align: center;
+  margin-top: -8px;
+}
+.forgot-link {
+  background: none;
+  border: none;
+  color: rgba(245,200,66,.7);
+  font-size: .82rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 6px;
+  transition: color var(--t), background var(--t);
+  letter-spacing: .01em;
+}
+.forgot-link:hover {
+  color: #F5C842;
+  background: rgba(245,200,66,.08);
+}
