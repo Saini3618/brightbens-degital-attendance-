@@ -339,3 +339,51 @@
   align-items: center;
   gap: 6px;
 }
+
+/* ── Leave Requests ──────────────────────────────────── */
+.leave-requests-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+.leave-card {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.leave-card-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.leave-emp-info {
+  flex: 1;
+}
+.leave-emp-name { font-size: .9rem; font-weight: 700; }
+.leave-emp-id   { font-size: .75rem; color: var(--text3); }
+.leave-date-badge {
+  padding: 4px 8px;
+  background: rgba(245, 200, 66, 0.1);
+  border: 1px solid rgba(245, 200, 66, 0.2);
+  border-radius: 6px;
+  font-size: .75rem;
+  font-weight: 700;
+  color: var(--gold);
+}
+.leave-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.tab-badge {
+  background: var(--red);
+  color: #fff;
+  font-size: .65rem;
+  padding: 1px 5px;
+  border-radius: 10px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.stat-purple .stat-value { color: #A78BFA; }

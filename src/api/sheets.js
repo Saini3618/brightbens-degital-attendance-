@@ -83,3 +83,28 @@ export async function deleteEmployee(employeeId) {
 export async function updateEmployee(employeeId, name, username, password) {
   return callGAS({ action: "updateEmployee", employeeId, name, username, password });
 }
+
+// ── Leave Management ──────────────────────────────────────
+export async function requestLeave(employeeId, date) {
+  return callGAS({ action: "requestLeave", employeeId, date });
+}
+
+export async function approveLeave(employeeId, date) {
+  return callGAS({ action: "approveLeave", employeeId, date });
+}
+
+export async function rejectLeave(employeeId, date) {
+  return callGAS({ action: "rejectLeave", employeeId, date });
+}
+
+export async function getPendingLeaves() {
+  return callGAS({ action: "getPendingLeaves" });
+}
+
+export async function adminMarkAttendance(employeeId, date, status) {
+  return callGAS({ action: "adminMarkAttendance", employeeId, date, status });
+}
+
+export async function updateLeaveBalance(employeeId, newBalance) {
+  return callGAS({ action: "updateLeaveBalance", employeeId, newBalance });
+}

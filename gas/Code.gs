@@ -41,16 +41,29 @@ function setupSheets() {
 
   const usr = getUsersSheet();
   if (usr.getLastRow() === 0) {
-    usr.appendRow(["EmployeeID", "Name", "Username", "Password", "Role"]);
-    usr.getRange(1, 1, 1, 5).setFontWeight("bold").setBackground("#1a1a2e").setFontColor("#F5C842");
+    usr.appendRow(["EmployeeID", "Name", "Username", "Password", "Role", "LeaveBalance"]);
+    usr.getRange(1, 1, 1, 6).setFontWeight("bold").setBackground("#1a1a2e").setFontColor("#F5C842");
     // Seed admin account
-    usr.appendRow(["ADMIN001", "Admin", "admin", "brightbens@2024", "admin"]);
+    usr.appendRow(["ADMIN001", "Admin", "admin", "brightbens@2024", "admin", ""]);
     // Seed sample employees
-    usr.appendRow(["EMP001", "Rahul Sharma",  "rahul",  "pass123", "employee"]);
-    usr.appendRow(["EMP002", "Priya Singh",   "priya",  "pass123", "employee"]);
-    usr.appendRow(["EMP003", "Amit Kumar",    "amit",   "pass123", "employee"]);
-    usr.appendRow(["EMP004", "Neha Gupta",    "neha",   "pass123", "employee"]);
-    usr.appendRow(["EMP005", "Sanjay Verma",  "sanjay", "pass123", "employee"]);
+    usr.appendRow(["EMP001", "Rahul Sharma",  "rahul",  "pass123", "employee", 24]);
+    usr.appendRow(["EMP002", "Priya Singh",   "priya",  "pass123", "employee", 24]);
+    usr.appendRow(["EMP003", "Amit Kumar",    "amit",   "pass123", "employee", 24]);
+    usr.appendRow(["EMP004", "Neha Gupta",    "neha",   "pass123", "employee", 24]);
+    usr.appendRow(["EMP005", "Sanjay Verma",  "sanjay", "pass123", "employee", 24]);
+  } else {
+    // Migration: Add LeaveBalance header if missing
+    const data = usr.getDataRange().getValues();
+    const headers = data[0];
+    if (headers.length < 6) {
+      usr.getRange(1, 6).setValue("LeaveBalance").setFontWeight("bold").setBackground("#1a1a2e").setFontColor("#F5C842");
+      // Fill existing employees with 24
+      for (let i = 1; i < data.length; i++) {
+        if (data[i][4] === "employee" && (usr.getRange(i + 1, 6).getValue() === "")) {
+          usr.getRange(i + 1, 6).setValue(24);
+        }
+      }
+    }
   }
 }
 
@@ -70,7 +83,13 @@ function doGet(e) {
       case "addEmployee":             return jsonResponse(addEmployee(p.employeeId, p.name, p.username, p.password));
       case "deleteEmployee":          return jsonResponse(deleteEmployee(p.employeeId));
       case "updateEmployee":          return jsonResponse(updateEmployee(p.employeeId, p.name, p.username, p.password));
-      case "setup":                   setupSheets(); return jsonResponse({ success: true, message: "Sheets initialized!" });
+      case "requestLeave":            return jsonResponse(requestLeave(p.employeeId, p.date));
+      case "approveLeave":            return jsonResponse(approveLeave(p.employeeId, p.date));
+      case "rejectLeave":             return jsonResponse(rejectLeave(p.employeeId, p.date));
+      case "getPendingLeaves":        return jsonResponse(getPendingLeaves());
+      case "adminMarkAttendance":     return jsonResponse(adminMarkAttendance(p.employeeId, p.date, p.status));
+      case "updateLeaveBalance":      return jsonResponse(updateLeaveBalance(p.employeeId, p.newBalance));
+      case "setup":                   setupSheets(); return jsonResponse({ success: true, message: "Sheets initialized and migrated!" });
       default:                        return jsonResponse({ success: false, message: "Unknown action: " + p.action });
     }
   } catch (err) {
@@ -137,7 +156,20 @@ function markAttendance(employeeId) {
 
   sheet.appendRow([today, employeeId, empName, loginTime, sunday ? "TRUE" : "FALSE", status]);
 
-  return { success: true, isSunday: sunday, loginTime, message: sunday ? "Sunday Bonus marked!" : "Attendance marked!" };
+  // If Sunday Work, add 1 to LeaveBalance
+  if (sunday) {
+    const usrSheet = getUsersSheet();
+    const usrData  = usrSheet.getDataRange().getValues();
+    for (let i = 1; i < usrData.length; i++) {
+      if (String(usrData[i][0]).trim() === String(employeeId).trim()) {
+        const currentBalance = parseInt(usrData[i][5] || 0);
+        usrSheet.getRange(i + 1, 6).setValue(currentBalance + 1);
+        break;
+      }
+    }
+  }
+
+  return { success: true, isSunday: sunday, loginTime, message: sunday ? "Sunday Bonus marked! +1 Leave Added" : "Attendance marked!" };
 }
 
 // ── 3. Today's Status for one Employee ───────────────────
@@ -173,7 +205,17 @@ function getMyStats(employeeId, month, year) {
   const workingDays = getWorkingDaysInMonth(month, year);
   const leaves = Math.max(0, workingDays - present);
 
-  return { present, leaves, sundayBonus, workingDays, calendarDays };
+  // Get current leave balance
+  const usrData = getUsersSheet().getDataRange().getValues();
+  let leaveBalance = 24;
+  for (let i = 1; i < usrData.length; i++) {
+    if (String(usrData[i][0]).trim() === String(employeeId).trim()) {
+      leaveBalance = usrData[i][5] !== "" ? parseInt(usrData[i][5]) : 24;
+      break;
+    }
+  }
+
+  return { present, leaves, sundayBonus, workingDays, calendarDays, leaveBalance };
 }
 
 // ── 5. Today's Overview (for Admin) ──────────────────────
@@ -430,4 +472,160 @@ function updateEmployee(employeeId, name, username, password) {
   }
 
   return { success: true, message: "Employee updated successfully!" };
+}
+
+// ── 15. Leave Management (New) ───────────────────────────
+
+function requestLeave(employeeId, date) {
+  const today = todayIST();
+  if (date <= today) {
+    return { success: false, message: "Leave can only be requested for future dates. For today, please contact admin." };
+  }
+
+  const sheet = getAttendanceSheet();
+  const data  = sheet.getDataRange().getValues();
+
+  // Check if already requested or marked
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]) === date && String(data[i][1]).trim() === String(employeeId).trim()) {
+      return { success: false, message: "Date already has a record (Marked/Requested)." };
+    }
+  }
+
+  // Get employee name
+  const usrData = getUsersSheet().getDataRange().getValues();
+  let empName   = employeeId;
+  for (let i = 1; i < usrData.length; i++) {
+    if (String(usrData[i][0]).trim() === String(employeeId).trim()) { empName = usrData[i][1]; break; }
+  }
+
+  sheet.appendRow([date, employeeId, empName, "-", "FALSE", "OFF_PENDING"]);
+  return { success: true, message: "Leave requested! (Pending Admin Approval)" };
+}
+
+function approveLeave(employeeId, date) {
+  const sheet = getAttendanceSheet();
+  const data  = sheet.getDataRange().getValues();
+  
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]) === date && String(data[i][1]).trim() === String(employeeId).trim()) {
+      if (data[i][5] === "OFF_PENDING") {
+        sheet.getRange(i + 1, 6).setValue("OFF_APPROVED");
+        
+        // Deduct 1 from LeaveBalance
+        const usrSheet = getUsersSheet();
+        const usrData  = usrSheet.getDataRange().getValues();
+        for (let j = 1; j < usrData.length; j++) {
+          if (String(usrData[j][0]).trim() === String(employeeId).trim()) {
+            const currentBalance = parseInt(usrData[j][5] || 0);
+            usrSheet.getRange(j + 1, 6).setValue(Math.max(0, currentBalance - 1));
+            break;
+          }
+        }
+        return { success: true, message: "Leave approved!" };
+      }
+    }
+  }
+  return { success: false, message: "Request not found." };
+}
+
+function rejectLeave(employeeId, date) {
+  const sheet = getAttendanceSheet();
+  const data  = sheet.getDataRange().getValues();
+  
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]) === date && String(data[i][1]).trim() === String(employeeId).trim()) {
+      if (data[i][5] === "OFF_PENDING") {
+        sheet.deleteRow(i + 1);
+        return { success: true, message: "Leave request cancelled/rejected." };
+      }
+    }
+  }
+  return { success: false, message: "Request not found." };
+}
+
+function getPendingLeaves() {
+  const data = getAttendanceSheet().getDataRange().getValues();
+  const pending = [];
+  for (let i = 1; i < data.length; i++) {
+    if (data[i][5] === "OFF_PENDING") {
+      pending.push({
+        date: String(data[i][0]),
+        employeeId: String(data[i][1]),
+        name: String(data[i][2]),
+        status: String(data[i][5])
+      });
+    }
+  }
+  return { pending };
+}
+
+function adminMarkAttendance(employeeId, date, status) {
+  const sheet = getAttendanceSheet();
+  const data  = sheet.getDataRange().getValues();
+  
+  // Find employee name
+  const usrData = getUsersSheet().getDataRange().getValues();
+  let empName = employeeId;
+  for (let i = 1; i < usrData.length; i++) {
+    if (String(usrData[i][0]).trim() === String(employeeId).trim()) {
+      empName = usrData[i][1];
+      break;
+    }
+  }
+
+  const isSunday = isSundayDate(date);
+  const loginTime = "Admin Adjusted";
+
+  let rowIdx = -1;
+  let existingStatus = "";
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]) === date && String(data[i][1]).trim() === String(employeeId).trim()) {
+      rowIdx = i + 1;
+      existingStatus = String(data[i][5]);
+      break;
+    }
+  }
+
+  // Prevent admin from marking if employee already marked Present
+  if (rowIdx !== -1 && (existingStatus === "Present" || existingStatus === "Sunday Work")) {
+    return { success: false, message: "Attendance already exists for this date. Cannot overwrite an existing 'Present' record." };
+  }
+
+  if (rowIdx !== -1) {
+    // Update existing (e.g. if it was OFF_PENDING or OFF_APPROVED)
+    sheet.getRange(rowIdx, 4).setValue(loginTime);
+    sheet.getRange(rowIdx, 5).setValue(isSunday ? "TRUE" : "FALSE");
+    sheet.getRange(rowIdx, 6).setValue(status);
+  } else {
+    // Add new
+    sheet.appendRow([date, employeeId, empName, loginTime, isSunday ? "TRUE" : "FALSE", status]);
+  }
+
+  // If status is Sunday Work, handle balance
+  if (status === "Sunday Work") {
+    const usrSheet = getUsersSheet();
+    const usrData2 = usrSheet.getDataRange().getValues();
+    for (let i = 1; i < usrData2.length; i++) {
+      if (String(usrData2[i][0]).trim() === String(employeeId).trim()) {
+        const currentBalance = parseInt(usrData2[i][5] || 0);
+        usrSheet.getRange(i + 1, 6).setValue(currentBalance + 1);
+        break;
+      }
+    }
+  }
+
+  return { success: true, message: "Attendance marked by Admin for " + date };
+}
+
+function updateLeaveBalance(employeeId, newBalance) {
+  const usrSheet = getUsersSheet();
+  const usrData  = usrSheet.getDataRange().getValues();
+  for (let i = 1; i < usrData.length; i++) {
+    if (String(usrData[i][0]).trim() === String(employeeId).trim()) {
+      usrSheet.getRange(i + 1, 6).setValue(newBalance);
+      return { success: true, message: "Leave balance updated successfully to " + newBalance };
+    }
+  }
+  return { success: false, message: "Employee not found." };
 }

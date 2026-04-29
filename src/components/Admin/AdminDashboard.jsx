@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { getTodayOverview, getMonthlySummary, getAllEmployees, getEmployeeCalendar, addEmployee, deleteEmployee, updateEmployee } from "../../api/sheets";
+import { getTodayOverview, getMonthlySummary, getAllEmployees, getEmployeeCalendar, addEmployee, deleteEmployee, updateEmployee, getPendingLeaves, approveLeave, rejectLeave, adminMarkAttendance, updateLeaveBalance } from "../../api/sheets";
 import Calendar from "../Calendar/Calendar";
 import "./AdminDashboard.css";
 
@@ -20,6 +20,8 @@ export default function AdminDashboard() {
   const [calLoading, setCalLoading]   = useState(false);
   const [activeTab, setActiveTab]     = useState("overview");
   const [exporting, setExporting]     = useState(false);
+  const [pendingLeaves, setPendingLeaves] = useState([]);
+  const [leaveLoading, setLeaveLoading] = useState(false);
 
   // Manage Employees state
   const [allEmployees, setAllEmployees]     = useState([]);
@@ -57,9 +59,19 @@ export default function AdminDashboard() {
     setEmpLoading(false);
   }, []);
 
+  const loadPendingLeaves = useCallback(async () => {
+    setLeaveLoading(true);
+    try {
+      const res = await getPendingLeaves();
+      setPendingLeaves(res.pending || []);
+    } catch {}
+    setLeaveLoading(false);
+  }, []);
+
   useEffect(() => { loadOverview(); }, [loadOverview]);
   useEffect(() => { loadSummary(); },  [loadSummary]);
   useEffect(() => { if (activeTab === "manage") loadAllEmployees(); }, [activeTab, loadAllEmployees]);
+  useEffect(() => { if (activeTab === "leaves") loadPendingLeaves(); }, [activeTab, loadPendingLeaves]);
 
   const openEmpProfile = async (emp) => {
     setSelectedEmp(emp); setCalLoading(true); setEmpCalendar(null);
@@ -180,6 +192,71 @@ export default function AdminDashboard() {
     setEditLoading(false);
   };
 
+  const handleApproveLeave = async (empId, date) => {
+    if (!window.confirm("Approve this leave request?")) return;
+    setLeaveLoading(true);
+    try {
+      const res = await approveLeave(empId, date);
+      if (res.success) {
+        alert("✅ Leave Approved!");
+        loadPendingLeaves();
+        loadOverview();
+      }
+    } catch { alert("Network error."); }
+    setLeaveLoading(false);
+  };
+
+  const handleRejectLeave = async (empId, date) => {
+    if (!window.confirm("Reject/Cancel this leave request?")) return;
+    setLeaveLoading(true);
+    try {
+      const res = await rejectLeave(empId, date);
+      if (res.success) {
+        alert("✅ Leave Rejected/Cancelled.");
+        loadPendingLeaves();
+      }
+    } catch { alert("Network error."); }
+    setLeaveLoading(false);
+  };
+
+  const handleAdminMark = async (date) => {
+    const status = window.confirm(`Mark ${date} as "Present"? (Click Cancel for "Sunday Work")`) 
+      ? "Present" 
+      : (window.confirm(`Mark ${date} as "Sunday Work"?`) ? "Sunday Work" : null);
+    
+    if (!status) return;
+
+    setCalLoading(true);
+    try {
+      const res = await adminMarkAttendance(selectedEmp.employeeId, date, status);
+      if (res.success) {
+        alert("✅ " + res.message);
+        // Refresh profile data
+        const cal = await getEmployeeCalendar(selectedEmp.employeeId, month, year);
+        setEmpCalendar(cal);
+        loadOverview();
+        loadSummary();
+      }
+    } catch { alert("Network error."); }
+    setCalLoading(false);
+  };
+
+  const handleAdjustBalance = async () => {
+    const newVal = window.prompt(`Update Leave Balance for ${selectedEmp.name}:`, empCalendar?.leaveBalance);
+    if (newVal === null || newVal === "" || isNaN(newVal)) return;
+
+    setCalLoading(true);
+    try {
+      const res = await updateLeaveBalance(selectedEmp.employeeId, parseInt(newVal));
+      if (res.success) {
+        alert("✅ " + res.message);
+        const cal = await getEmployeeCalendar(selectedEmp.employeeId, month, year);
+        setEmpCalendar(cal);
+      }
+    } catch { alert("Network error."); }
+    setCalLoading(false);
+  };
+
   const todayStr = now.toLocaleDateString("en-IN", { weekday:"long", day:"numeric", month:"long", year:"numeric" });
 
   return (
@@ -208,11 +285,17 @@ export default function AdminDashboard() {
 
         {/* Tabs */}
         <div className="admin-tabs fade-up" style={{ animationDelay: ".12s" }}>
-          {[["overview","📋 Today's Overview"],["monthly","📊 Monthly Summary"],["manage","👤 Manage Employees"]].map(([id, label]) => (
+          {[
+            ["overview","📋 Today's Overview"],
+            ["monthly","📊 Monthly Summary"],
+            ["leaves", "🏖️ Leave Requests"],
+            ["manage","👤 Manage Employees"]
+          ].map(([id, label]) => (
             <button key={id} id={`tab-admin-${id}`}
               className={`admin-tab ${activeTab === id ? "active" : ""}`}
               onClick={() => { setActiveTab(id); setAddMsg({ type: "", text: "" }); }}>
               {label}
+              {id === "leaves" && pendingLeaves.length > 0 && <span className="tab-badge">{pendingLeaves.length}</span>}
             </button>
           ))}
         </div>
@@ -346,6 +429,40 @@ export default function AdminDashboard() {
                   }
                 </tbody>
               </table>
+            </div>
+          </div>
+        )}
+
+        {/* ── Leave Requests Tab ── */}
+        {activeTab === "leaves" && (
+          <div className="fade-in">
+            <h3 className="section-title">Pending Leave Requests</h3>
+            <div className="leave-requests-grid">
+              {leaveLoading && pendingLeaves.length === 0
+                ? [1,2].map(i => <div key={i} className="skeleton" style={{ height: 120, borderRadius: 16, marginBottom: 16 }} />)
+                : pendingLeaves.length === 0
+                  ? <EmptyState msg="No pending leave requests! 🙌" />
+                  : pendingLeaves.map((lr) => (
+                    <div key={`${lr.employeeId}-${lr.date}`} className="leave-card card card-glow">
+                      <div className="leave-card-header">
+                        <div className="emp-avatar-sm">{lr.name[0]}</div>
+                        <div className="leave-emp-info">
+                          <p className="leave-emp-name">{lr.name}</p>
+                          <p className="leave-emp-id">{lr.employeeId}</p>
+                        </div>
+                        <div className="leave-date-badge">📅 {lr.date}</div>
+                      </div>
+                      <div className="leave-actions">
+                        <button className="btn btn-ghost btn-xs" style={{ color: "var(--red)" }} onClick={() => handleRejectLeave(lr.employeeId, lr.date)}>
+                          Reject
+                        </button>
+                        <button className="btn btn-primary btn-xs" onClick={() => handleApproveLeave(lr.employeeId, lr.date)}>
+                          Approve
+                        </button>
+                      </div>
+                    </div>
+                  ))
+              }
             </div>
           </div>
         )}
@@ -508,15 +625,21 @@ export default function AdminDashboard() {
 
             <div className="modal-stats">
               {[
+                { label:"Leave Balance", value: empCalendar?.leaveBalance ?? "…", color:"purple" },
                 { label:"Present", value: empCalendar?.present ?? "…", color:"green" },
                 { label:"Leaves",  value: empCalendar?.leaves  ?? "…", color:"red" },
                 { label:"Sunday Bonus", value: empCalendar?.sundayBonus ?? "…", color:"gold" },
-                { label:"Attendance %", value: empCalendar?.workingDays
-                    ? `${Math.round((empCalendar.present/empCalendar.workingDays)*100)}%` : "…", color:"cyan" },
               ].map(s => (
-                <div key={s.label} className={`modal-stat stat-${s.color}`}>
+                <div key={s.label} className={`modal-stat stat-${s.color}`} style={{ position: "relative" }}>
                   <span className="stat-label">{s.label}</span>
                   <span className="stat-value" style={{ fontSize:"1.6rem" }}>{s.value}</span>
+                  {s.label === "Leave Balance" && (
+                    <button className="btn-ghost btn-xs" 
+                      style={{ position: "absolute", top: 4, right: 4, padding: "2px 6px", fontSize: "0.6rem" }}
+                      onClick={handleAdjustBalance}>
+                      ✏️ Edit
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -527,7 +650,12 @@ export default function AdminDashboard() {
               </p>
               {calLoading
                 ? <div className="skeleton" style={{ height:200, borderRadius:12 }} />
-                : <Calendar month={month} year={year} attendanceDays={empCalendar?.calendarDays || []} />
+                : <Calendar 
+                    month={month} 
+                    year={year} 
+                    attendanceDays={empCalendar?.calendarDays || []} 
+                    onDateClick={handleAdminMark}
+                  />
               }
             </div>
           </div>

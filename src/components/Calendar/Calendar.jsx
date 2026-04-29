@@ -1,6 +1,7 @@
-export default function Calendar({ month, year, attendanceDays }) {
+export default function Calendar({ month, year, attendanceDays, onDateClick }) {
   const DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
   const today = new Date();
+  today.setHours(0,0,0,0);
 
   // Build a map: "YYYY-MM-DD" -> status
   const dayMap = {};
@@ -28,28 +29,50 @@ export default function Calendar({ month, year, attendanceDays }) {
 
           const dateKey = `${year}-${pad(month)}-${pad(day)}`;
           const cellDate = new Date(year, month - 1, day);
-          const isToday = cellDate.toDateString() === today.toDateString();
+          cellDate.setHours(0,0,0,0);
+          
+          const isToday = cellDate.getTime() === today.getTime();
           const isFuture = cellDate > today;
           const isSunday = cellDate.getDay() === 0;
           const status = dayMap[dateKey];
 
           let cls = "cal-day";
-          if (isFuture) cls += " future";
-          else if (status === "Present") cls += " present";
-          else if (status === "Sunday Work") cls += " sun-work";
-          else if (isSunday) cls += " sunday";
-          else if (!isFuture) cls += " absent";
-          if (isToday) cls += " today";
+          let icon = "";
 
-          const icon = status === "Sunday Work" ? "🌟"
-            : status === "Present" ? "✓"
-            : isSunday && !isFuture ? "–"
-            : isFuture ? "" : "✗";
+          if (status === "Present") {
+            cls += " present";
+            icon = "✓";
+          } else if (status === "Sunday Work") {
+            cls += " sun-work";
+            icon = "🌟";
+          } else if (status === "OFF_PENDING") {
+            cls += " off-pending";
+            icon = "⏳";
+          } else if (status === "OFF_APPROVED") {
+            cls += " off-approved";
+            icon = "🏖️";
+          } else if (isSunday) {
+            cls += " sunday";
+            icon = isFuture ? "" : "–";
+          } else if (isFuture) {
+            cls += " future clickable";
+          } else {
+            cls += " absent";
+            icon = "✗";
+          }
+
+          if (isToday) cls += " today";
+          if (onDateClick) cls += " clickable";
 
           return (
-            <div key={dateKey} className={cls} title={dateKey + (status ? ` — ${status}` : "")}>
-              <span style={{ fontSize: ".75rem", fontWeight: 700 }}>{day}</span>
-              <span style={{ fontSize: ".6rem", lineHeight: 1 }}>{icon}</span>
+            <div 
+              key={dateKey} 
+              className={cls} 
+              title={dateKey + (status ? ` — ${status}` : "")}
+              onClick={() => onDateClick && onDateClick(dateKey)}
+            >
+              <span className="cal-day-num">{day}</span>
+              <span className="cal-day-icon">{icon}</span>
             </div>
           );
         })}

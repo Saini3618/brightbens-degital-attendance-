@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "../../context/AuthContext";
-import { getMyStats, getTodayStatus, markAttendance } from "../../api/sheets";
+import { getMyStats, getTodayStatus, markAttendance, requestLeave, rejectLeave } from "../../api/sheets";
 import Calendar from "../Calendar/Calendar";
 import "./EmployeeDashboard.css";
 
@@ -49,6 +49,61 @@ export default function EmployeeDashboard() {
       setMarkMsg("⚠️ Network error. Please try again.");
     }
     setMarking(false);
+  };
+
+  const handleRequestLeave = async (date) => {
+    const today = new Date();
+    today.setHours(0,0,0,0);
+    const selDate = new Date(date);
+    
+    const status = stats?.calendarDays?.find(d => d.date === date)?.status;
+
+    if (status === "OFF_PENDING") {
+      if (window.confirm("Do you want to cancel this pending leave request?")) {
+        setLoading(true);
+        try {
+          const res = await rejectLeave(user.employeeId, date);
+          if (res.success) {
+            alert("✅ Leave request cancelled.");
+            await loadData();
+          } else {
+            alert("⚠️ " + res.message);
+          }
+        } catch { alert("⚠️ Network error."); }
+        setLoading(false);
+      }
+      return;
+    }
+
+    if (selDate <= today) {
+      alert("⚠️ You can only request leaves for future dates. To mark today's attendance, use the main button.");
+      return;
+    }
+
+    if (status) {
+      alert("⚠️ This date already has a record (Present/Approved). Contact admin to change.");
+      return;
+    }
+
+    if (!window.confirm(`Do you want to request off for ${date}?`)) return;
+    if (stats?.leaveBalance <= 0) {
+      alert("⚠️ You have 0 leave balance left!");
+      return;
+    }
+    
+    setLoading(true);
+    try {
+      const res = await requestLeave(user.employeeId, date);
+      if (res.success) {
+        alert("✅ Leave request submitted! It will turn Red until Admin approves.");
+        await loadData();
+      } else {
+        alert("⚠️ " + res.message);
+      }
+    } catch {
+      alert("⚠️ Network error.");
+    }
+    setLoading(false);
   };
 
   const isSunday = now.getDay() === 0;
@@ -125,11 +180,19 @@ export default function EmployeeDashboard() {
           />
           <StatCard
             loading={loading}
+            icon="🎟️"
+            label="Leave Balance"
+            value={stats?.leaveBalance ?? "24"}
+            color="purple"
+            sub="Remaining days"
+          />
+          <StatCard
+            loading={loading}
             icon="🏖️"
             label="Leaves Taken"
             value={stats?.leaves ?? "—"}
             color="red"
-            sub="Excluding Sundays"
+            sub="This month"
           />
           <StatCard
             loading={loading}
@@ -137,15 +200,7 @@ export default function EmployeeDashboard() {
             label="Sunday Bonus"
             value={stats?.sundayBonus ?? "—"}
             color="gold"
-            sub={`+${stats?.sundayBonus ?? 0} extra day${stats?.sundayBonus !== 1 ? "s" : ""}`}
-          />
-          <StatCard
-            loading={loading}
-            icon="📊"
-            label="Attendance %"
-            value={stats?.workingDays ? `${Math.round((stats.present / stats.workingDays) * 100)}%` : "—"}
-            color="cyan"
-            sub="This month"
+            sub={`+${stats?.sundayBonus ?? 0} to balance`}
           />
         </div>
 
@@ -174,16 +229,19 @@ export default function EmployeeDashboard() {
                 month={month}
                 year={year}
                 attendanceDays={stats?.calendarDays || []}
+                onDateClick={handleRequestLeave}
               />
           }
 
           <div className="cal-legend">
             {[
-              { cls:"present",  label:"Present" },
-              { cls:"absent",   label:"Leave" },
-              { cls:"sunday",   label:"Sunday (Holiday)" },
-              { cls:"sun-work", label:"Sunday Worked 🌟" },
-              { cls:"future",   label:"Future" },
+              { cls:"present",      label:"Present" },
+              { cls:"off-pending",  label:"Off Requested (Red) ⏳" },
+              { cls:"off-approved", label:"Off Approved (Green) 🏖️" },
+              { cls:"absent",       label:"Absent" },
+              { cls:"sunday",       label:"Sunday" },
+              { cls:"sun-work",     label:"Sunday Worked 🌟" },
+              { cls:"future clickable", label:"Future (Click to Request)" },
             ].map(({ cls, label }) => (
               <div key={cls} className="legend-item">
                 <div className={`cal-day ${cls} legend-dot`} />
